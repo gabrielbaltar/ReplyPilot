@@ -1,0 +1,39 @@
+# ReplyPilot (MVP freemium)
+
+Front-end: Vite + React + TS + React Router.
+
+## Rodar local
+```bash
+npm install
+npm run dev # http://localhost:5173
+```
+
+## Variáveis de ambiente
+Copie `.env.example` para `.env` e preencha:
+- `VITE_SUPABASE_URL` / `VITE_SUPABASE_ANON_KEY` — quando tiver o projeto Supabase.
+- `VITE_STRIPE_PUBLISHABLE_KEY` — chave publicável do Stripe (test). Os webhooks/secret vão no backend ou Supabase Edge Functions.
+- `VITE_OPENAI_API_KEY` — geração de respostas.
+- `VITE_GOOGLE_CLIENT_ID` / `VITE_GOOGLE_CLIENT_SECRET` — OAuth Google Business Profile.
+- `VITE_GBP_LOCATION_IDS` — ids de locais para sandbox.
+
+Sem esses valores o app roda em **modo demo** com dados mockados.
+
+## Onde publicar de graça
+- **Front-end**: Vercel (plano free) ou Netlify. É só importar este repo, adicionar as envs acima e apontar o comando `npm run build` / `npm run preview`.
+- **Backend**: quando tiver Supabase, ele já vem com Postgres, Auth e Edge Functions no plano free. Enquanto isso, você pode usar Render (free web service) ou Cloudflare Workers para expor webhooks/sync; mantenha as rotas simples e stateless.
+
+## Infra planejada (pronta para ligar)
+- `src/services/supabaseClient.ts`: cria cliente Supabase se as envs existirem.
+- `src/services/api.ts`: camada de dados com fallback demo; trocar selects/updates para tabelas reais (reviews, automations, orgs).
+- `config.ts`: central de envs; `isDemo` controla mocks.
+- Páginas e fluxos: onboarding, auth, dashboard, inbox, automations, brand voice, channels, analytics, billing, settings, audit logs, admin portal.
+
+## Próximos passos para produção
+1) Provisionar Supabase e preencher `.env`.
+2) Criar tabelas: `organizations`, `units`, `users`, `reviews`, `automations`, `audit_logs`, `subscriptions`.
+3) Implementar Edge Functions para: sync GBP, publicar respostas, webhooks Stripe e ingestão de reviews.
+4) Substituir mocks em `api.ts` por chamadas Supabase/Functions.
+5) Conectar Stripe (chaves test), criar preços (plano free limitado + PRO por unidade) e ligar checagem de limites no front/Edge.
+6) Observabilidade: logs em Supabase + Sentry/Logflare, alertas para falhas de publicação.
+
+Tudo compila em modo demo sem depender de serviços externos; ao preencher as envs você ativa o stack real.
