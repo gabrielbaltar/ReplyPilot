@@ -8,6 +8,8 @@ import { Checkbox } from "../ui/checkbox";
 import { type Review } from "../../data/mock-data";
 import { ReviewDetailPanel } from "../ReviewDetailPanel";
 import { reviewsDb } from "../../lib/database";
+import { useOrgPlan } from "../../lib/plan";
+import { useAuth } from "../../lib/auth-context";
 
 const statusConfig: Record<Review["status"], { label: string; variant: "default" | "secondary" | "destructive" | "outline" }> = {
   none: { label: "Nao respondido", variant: "destructive" },
@@ -27,6 +29,10 @@ export function InboxPage() {
   const [showFilters, setShowFilters] = useState(false);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
+  const [actionError, setActionError] = useState<string | null>(null);
+  const { user } = useAuth();
+  const { plan, limits } = useOrgPlan();
+  const isAdmin = user?.role === "admin" || user?.role === "superadmin";
 
   useEffect(() => {
     const fetchReviews = async () => {
@@ -63,11 +69,30 @@ export function InboxPage() {
     setSelectedIds(next);
   };
 
-  const handleStatusChange = (id: string, status: Review["status"]) => {
+  const handleStatusChange = async (id: string, status: Review["status"]) => {
+    setActionError(null);
+    if (!isAdmin && (status === "approved" || status === "posted")) {
+      setActionError("Apenas admin pode aprovar/publicar.");
+      return;
+    }
+    if (status === "posted" && !limits.autoPublish) {
+      setActionError("Auto-publicacao exige plano Pro ou Business.");
+      return;
+    }
+    await reviewsDb.updateStatus(id, status);
     setReviewsList((prev) => prev.map((r) => (r.id === id ? { ...r, status } : r)));
   };
 
-  const handleBulkAction = (action: "generate" | "approve" | "publish") => {
+  const handleBulkAction = async (action: "generate" | "approve" | "publish") => {
+    setActionError(null);
+    if (!isAdmin && (action === "approve" || action === "publish")) {
+      setActionError("Apenas admin pode aprovar/publicar.");
+      return;
+    }
+    if (action === "publish" && !limits.autoPublish) {
+      setActionError("Auto-publicacao exige plano Pro ou Business.");
+      return;
+    }
     setReviewsList((prev) =>
       prev.map((r) => {
         if (!selectedIds.has(r.id)) return r;
@@ -77,6 +102,8 @@ export function InboxPage() {
         return r;
       })
     );
+    if (action === "approve") await reviewsDb.bulkUpdateStatus(Array.from(selectedIds), "approved");
+    if (action === "publish") await reviewsDb.bulkUpdateStatus(Array.from(selectedIds), "posted");
     setSelectedIds(new Set());
   };
 
@@ -91,6 +118,8 @@ export function InboxPage() {
             {loading ? "Carregando..." : `${unrepliedCount} reviews aguardando resposta`}
             {error ? ` • Erro: ${error}` : ""}
           </p>
+          <p className="text-muted-foreground" style={{ fontSize: "0.75rem" }}>Plano atual: {plan.toUpperCase()}</p>
+          {actionError && <p className="text-red-600 text-xs">{actionError}</p>}
         </div>
       </div>
 
@@ -151,15 +180,15 @@ export function InboxPage() {
         <div className="flex items-center gap-3 p-3 bg-muted rounded-lg">
           <span style={{ fontSize: "0.8125rem", fontWeight: 500 }}>{selectedIds.size} selecionado(s)</span>
           <div className="flex gap-2 ml-auto">
-            <Button size="sm" variant="outline" onClick={() => handleBulkAction("generate")} className="gap-1.5 h-7" style={{ fontSize: "0.75rem" }}>
-              <Sparkles className="w-3.5 h-3.5" /> Gerar respostas
-            </Button>
-            <Button size="sm" variant="outline" onClick={() => handleBulkAction("approve")} className="gap-1.5 h-7" style={{ fontSize: "0.75rem" }}>
-              <CheckCircle2 className="w-3.5 h-3.5" /> Aprovar
-            </Button>
-            <Button size="sm" onClick={() => handleBulkAction("publish")} className="gap-1.5 h-7" style={{ fontSize: "0.75rem" }}>
-              <Send className="w-3.5 h-3.5" /> Publicar
-            </Button>
+          <Button size="sm" variant="outline" onClick={() => handleBulkAction("generate")} className="gap-1.5 h-7" style={{ fontSize: "0.75rem" }}>
+            <Sparkles className="w-3.5 h-3.5" /> Gerar respostas
+          </Button>
+          <Button size="sm" variant="outline" onClick={() => handleBulkAction("approve")} disabled={!isAdmin} className="gap-1.5 h-7" style={{ fontSize: "0.75rem" }}>
+            <CheckCircle2 className="w-3.5 h-3.5" /> Aprovar
+          </Button>
+          <Button size="sm" onClick={() => handleBulkAction("publish")} disabled={!isAdmin || !limits.autoPublish} className="gap-1.5 h-7" style={{ fontSize: "0.75rem" }}>
+            <Send className="w-3.5 h-3.5" /> Publicar
+          </Button>
           </div>
         </div>
       )}

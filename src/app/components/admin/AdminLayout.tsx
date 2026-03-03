@@ -96,7 +96,7 @@ export function AdminLayout() {
           </div>
 
           {/* Back to user app */}
-          <Button variant="outline" size="sm" className="w-full gap-1.5" onClick={() => navigate("/")}>
+          <Button variant="outline" size="sm" className="w-full gap-1.5" onClick={() => navigate("/app")}>
             <ChevronLeft className="w-3.5 h-3.5" /> Voltar ao app
           </Button>
 

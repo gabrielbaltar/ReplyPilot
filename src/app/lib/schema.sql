@@ -147,6 +147,80 @@ CREATE TABLE public.onboarding_state (
   updated_at TIMESTAMPTZ DEFAULT NOW()
 );
 
+-- Bootstrap do workspace inicial ao criar/entrar usuario
+CREATE OR REPLACE FUNCTION public.bootstrap_current_user()
+RETURNS UUID AS $$
+DECLARE
+  current_user_id UUID := auth.uid();
+  current_email TEXT;
+  current_name TEXT;
+  existing_org_id UUID;
+  generated_slug TEXT;
+BEGIN
+  IF current_user_id IS NULL THEN
+    RAISE EXCEPTION 'Not authenticated';
+  END IF;
+
+  SELECT org_id INTO existing_org_id
+  FROM public.team_members
+  WHERE user_id = current_user_id
+  LIMIT 1;
+
+  IF existing_org_id IS NOT NULL THEN
+    RETURN existing_org_id;
+  END IF;
+
+  SELECT email, COALESCE(raw_user_meta_data->>'name', split_part(email, '@', 1))
+  INTO current_email, current_name
+  FROM auth.users
+  WHERE id = current_user_id;
+
+  IF current_email IS NULL THEN
+    RAISE EXCEPTION 'Auth user not found';
+  END IF;
+
+  generated_slug := regexp_replace(lower(current_name), '[^a-z0-9]+', '-', 'g');
+  generated_slug := trim(both '-' from generated_slug) || '-' || right(replace(current_user_id::text, '-', ''), 8);
+
+  INSERT INTO public.organizations (name, slug, plan, trial_ends_at)
+  VALUES (
+    'Workspace ' || current_name,
+    generated_slug,
+    'free',
+    NOW() + INTERVAL '14 days'
+  )
+  RETURNING id INTO existing_org_id;
+
+  INSERT INTO public.team_members (org_id, user_id, email, name, role, accepted_at)
+  VALUES (existing_org_id, current_user_id, current_email, current_name, 'owner', NOW());
+
+  INSERT INTO public.onboarding_state (org_id, completed, current_step)
+  VALUES (existing_org_id, FALSE, 0)
+  ON CONFLICT (org_id) DO NOTHING;
+
+  RETURN existing_org_id;
+END;
+$$ LANGUAGE plpgsql SECURITY DEFINER SET search_path = public, auth;
+
+GRANT EXECUTE ON FUNCTION public.bootstrap_current_user() TO authenticated;
+
+CREATE OR REPLACE FUNCTION public.handle_new_auth_user()
+RETURNS TRIGGER AS $$
+BEGIN
+  PERFORM set_config('request.jwt.claim.sub', NEW.id::text, true);
+  PERFORM public.bootstrap_current_user();
+  RETURN NEW;
+EXCEPTION
+  WHEN OTHERS THEN
+    RETURN NEW;
+END;
+$$ LANGUAGE plpgsql SECURITY DEFINER SET search_path = public, auth;
+
+DROP TRIGGER IF EXISTS trg_on_auth_user_created ON auth.users;
+CREATE TRIGGER trg_on_auth_user_created
+  AFTER INSERT ON auth.users
+  FOR EACH ROW EXECUTE FUNCTION public.handle_new_auth_user();
+
 -- =============================================================================
 -- ROW LEVEL SECURITY (RLS)
 -- =============================================================================
@@ -298,6 +372,30 @@ CREATE TRIGGER trg_onboarding_updated
 -- TABELAS ADMIN (Owner do SaaS)
 -- =============================================================================
 
+-- Planos (limites e precos)
+CREATE TABLE public.plans (
+  key TEXT PRIMARY KEY,
+  name TEXT NOT NULL,
+  max_units INTEGER,
+  max_responses_month INTEGER,
+  auto_publish BOOLEAN DEFAULT FALSE,
+  advanced_automation BOOLEAN DEFAULT FALSE,
+  analytics_level TEXT NOT NULL DEFAULT 'basic' CHECK (analytics_level IN ('basic', 'full')),
+  price_monthly INTEGER DEFAULT 0,
+  price_per_unit INTEGER DEFAULT 0,
+  created_at TIMESTAMPTZ DEFAULT NOW(),
+  updated_at TIMESTAMPTZ DEFAULT NOW()
+);
+
+INSERT INTO public.plans (key, name, max_units, max_responses_month, auto_publish, advanced_automation, analytics_level, price_monthly, price_per_unit) VALUES
+  ('free', 'Free', 1, 50, FALSE, FALSE, 'basic', 0, 0),
+  ('pro', 'Pro', 5, 1000, TRUE, TRUE, 'full', 49, 15),
+  ('business', 'Business', NULL, NULL, TRUE, TRUE, 'full', 149, 0)
+ON CONFLICT (key) DO NOTHING;
+
+ALTER TABLE public.organizations
+  ADD CONSTRAINT organizations_plan_fk FOREIGN KEY (plan) REFERENCES public.plans(key);
+
 -- Feature Flags (controle global de funcionalidades)
 CREATE TABLE public.feature_flags (
   id UUID PRIMARY KEY DEFAULT uuid_generate_v4(),
@@ -409,6 +507,7 @@ INSERT INTO public.system_config (key, value, description) VALUES
 
 -- RLS para tabelas admin (apenas superadmin)
 ALTER TABLE public.feature_flags ENABLE ROW LEVEL SECURITY;
+ALTER TABLE public.plans ENABLE ROW LEVEL SECURITY;
 ALTER TABLE public.ai_providers ENABLE ROW LEVEL SECURITY;
 ALTER TABLE public.ai_usage_logs ENABLE ROW LEVEL SECURITY;
 ALTER TABLE public.stripe_events ENABLE ROW LEVEL SECURITY;
@@ -420,12 +519,14 @@ CREATE OR REPLACE FUNCTION public.is_superadmin()
 RETURNS BOOLEAN AS $$
   SELECT EXISTS (
     SELECT 1 FROM auth.users
-    WHERE id = auth.uid() AND raw_user_meta_data->>'role' = 'superadmin'
+    WHERE id = auth.uid() AND email = 'gabriel.baltar21@hotmail.com'
   );
 $$ LANGUAGE sql SECURITY DEFINER;
 
 -- Policies superadmin (acesso total)
 CREATE POLICY "Superadmin full access" ON public.feature_flags FOR ALL USING (public.is_superadmin());
+CREATE POLICY "Authenticated can read plans" ON public.plans FOR SELECT USING (auth.role() = 'authenticated');
+CREATE POLICY "Superadmin manage plans" ON public.plans FOR ALL USING (public.is_superadmin());
 CREATE POLICY "Superadmin full access" ON public.ai_providers FOR ALL USING (public.is_superadmin());
 CREATE POLICY "Superadmin full access" ON public.ai_usage_logs FOR ALL USING (public.is_superadmin());
 CREATE POLICY "Superadmin full access" ON public.stripe_events FOR ALL USING (public.is_superadmin());

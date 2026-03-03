@@ -4,6 +4,7 @@ import { Sparkles, Mail, Lock, Eye, EyeOff, User, ArrowRight, Loader2, Check } f
 import { Button } from "../ui/button";
 import { Input } from "../ui/input";
 import { useAuth } from "../../lib/auth-context";
+import { isSupabaseConfigured } from "../../lib/supabase";
 import { motion } from "motion/react";
 
 const passwordRules = [
@@ -53,7 +54,7 @@ export function SignupPage() {
 
     if (result.error) {
       setError(result.error);
-    } else {
+    } else if (!isSupabaseConfigured) {
       navigate("/onboarding", { replace: true });
     }
   };

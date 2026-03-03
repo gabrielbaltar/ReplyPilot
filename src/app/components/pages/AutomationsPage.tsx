@@ -6,8 +6,13 @@ import { Button } from "../ui/button";
 import { Switch } from "../ui/switch";
 import { Separator } from "../ui/separator";
 import { Input } from "../ui/input";
+import { useOrgPlan } from "../../lib/plan";
+import { useAuth } from "../../lib/auth-context";
 
 export function AutomationsPage() {
+  const { plan, limits } = useOrgPlan();
+  const { user } = useAuth();
+  const isAdmin = user?.role === "admin" || user?.role === "superadmin";
   const [globalEnabled, setGlobalEnabled] = useState(true);
   const [autoGenerate, setAutoGenerate] = useState(true);
   const [autoPublish, setAutoPublish] = useState(true);
@@ -25,7 +30,13 @@ export function AutomationsPage() {
     <div className="p-4 md:p-6 space-y-6 max-w-4xl">
       <div>
         <h1>Automacoes</h1>
-        <p className="text-muted-foreground" style={{ fontSize: "0.875rem" }}>Configure respostas automaticas com seguranca</p>
+        <p className="text-muted-foreground" style={{ fontSize: "0.875rem" }}>
+          Configure respostas automaticas com seguranca • Plano {plan.toUpperCase()}
+        </p>
+        {!limits.advancedAutomation && (
+          <p className="text-amber-600 text-xs mt-1">Automacoes avancadas disponiveis a partir do plano Pro.</p>
+        )}
+        {!isAdmin && <p className="text-red-600 text-xs mt-1">Apenas admin pode alterar automacoes.</p>}
       </div>
 
       {/* Global Toggle */}
@@ -41,7 +52,7 @@ export function AutomationsPage() {
                 <p className="text-muted-foreground" style={{ fontSize: "0.8125rem" }}>Ativar/desativar todas as automacoes</p>
               </div>
             </div>
-            <Switch checked={globalEnabled} onCheckedChange={setGlobalEnabled} />
+            <Switch checked={globalEnabled} onCheckedChange={setGlobalEnabled} disabled={!isAdmin} />
           </div>
         </CardContent>
       </Card>
@@ -60,7 +71,7 @@ export function AutomationsPage() {
                   <p style={{ fontSize: "0.875rem", fontWeight: 500 }}>Auto-gerar respostas</p>
                   <p className="text-muted-foreground" style={{ fontSize: "0.8125rem" }}>Gerar rascunho automaticamente para novos reviews</p>
                 </div>
-                <Switch checked={autoGenerate} onCheckedChange={setAutoGenerate} />
+                <Switch checked={autoGenerate} onCheckedChange={setAutoGenerate} disabled={!isAdmin} />
               </div>
 
               <Separator />
@@ -70,10 +81,10 @@ export function AutomationsPage() {
                   <p style={{ fontSize: "0.875rem", fontWeight: 500 }}>Auto-publicar</p>
                   <p className="text-muted-foreground" style={{ fontSize: "0.8125rem" }}>Publicar automaticamente reviews com estrelas minimas</p>
                 </div>
-                <Switch checked={autoPublish} onCheckedChange={setAutoPublish} />
+                <Switch checked={autoPublish} onCheckedChange={setAutoPublish} disabled={!limits.autoPublish || !isAdmin} />
               </div>
 
-              {autoPublish && (
+              {autoPublish && limits.autoPublish && (
                 <div className="pl-4 border-l-2 border-border space-y-4">
                   <div>
                     <label style={{ fontSize: "0.8125rem" }}>Estrelas minimas para auto-publicar</label>
@@ -114,15 +125,15 @@ export function AutomationsPage() {
                 <div>
                   <label style={{ fontSize: "0.8125rem" }}>Horario permitido</label>
                   <div className="flex items-center gap-2 mt-1">
-                    <Input type="time" value={scheduleStart} onChange={(e) => setScheduleStart(e.target.value)} className="w-28" />
+                    <Input type="time" value={scheduleStart} onChange={(e) => setScheduleStart(e.target.value)} className="w-28" disabled={!limits.advancedAutomation || !isAdmin} />
                     <span className="text-muted-foreground">ate</span>
-                    <Input type="time" value={scheduleEnd} onChange={(e) => setScheduleEnd(e.target.value)} className="w-28" />
+                    <Input type="time" value={scheduleEnd} onChange={(e) => setScheduleEnd(e.target.value)} className="w-28" disabled={!limits.advancedAutomation || !isAdmin} />
                   </div>
                 </div>
                 <div>
                   <label style={{ fontSize: "0.8125rem" }}>Limite diario</label>
                   <div className="flex items-center gap-2 mt-1">
-                    <Input type="number" value={dailyLimit} onChange={(e) => setDailyLimit(parseInt(e.target.value))} className="w-24" />
+                    <Input type="number" value={dailyLimit} onChange={(e) => setDailyLimit(parseInt(e.target.value))} className="w-24" disabled={!limits.advancedAutomation || !isAdmin} />
                     <span className="text-muted-foreground" style={{ fontSize: "0.8125rem" }}>respostas/dia</span>
                   </div>
                 </div>

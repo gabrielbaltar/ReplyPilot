@@ -1,7 +1,7 @@
-import { useState, useEffect } from "react";
+import { useState, useEffect, useMemo } from "react";
 import { useNavigate } from "react-router";
 import {
-  Sparkles, ArrowRight, ArrowLeft, Check, MapPin, Shield, Mic2,
+  Sparkles, ArrowRight, ArrowLeft, MapPin, Shield, Mic2,
   RefreshCw, CheckCircle2, Star, MessageSquare, Zap, BarChart3
 } from "lucide-react";
 import { Button } from "../ui/button";
@@ -12,18 +12,18 @@ import { Slider } from "../ui/slider";
 import { Input } from "../ui/input";
 import { Progress } from "../ui/progress";
 import { Checkbox } from "../ui/checkbox";
-import { onboardingDb } from "../../lib/database";
+import { automationDb, brandVoiceDb, onboardingDb, unitsDb } from "../../lib/database";
+import { listGoogleBusinessLocations } from "../../lib/google";
 import { motion } from "motion/react";
 
 const TOTAL_STEPS = 6;
 
-const availableUnits = [
-  { id: "u1", name: "Clinica Saude Plena - Centro", address: "Rua Augusta, 1200 - Centro, Sao Paulo", reviews: 142 },
-  { id: "u2", name: "Clinica Saude Plena - Jardins", address: "Al. Santos, 800 - Jardins, Sao Paulo", reviews: 98 },
-  { id: "u3", name: "Clinica Saude Plena - Moema", address: "Av. Ibirapuera, 2500 - Moema, Sao Paulo", reviews: 67 },
-  { id: "u4", name: "Clinica Saude Plena - Pinheiros", address: "Rua dos Pinheiros, 300 - Pinheiros, Sao Paulo", reviews: 45 },
-  { id: "u5", name: "Clinica Saude Plena - Itaim", address: "Rua Joaquim Floriano, 1000 - Itaim, Sao Paulo", reviews: 31 },
-];
+type OnboardingUnit = {
+  id: string;
+  name: string;
+  address: string;
+  reviews: number;
+};
 
 const tones = [
   { value: "profissional", label: "Profissional", desc: "Serio, confiavel e direto", emoji: "💼" },
@@ -36,59 +36,321 @@ export function OnboardingPage() {
   const [step, setStep] = useState(0);
   const [connecting, setConnecting] = useState(false);
   const [googleConnected, setGoogleConnected] = useState(false);
+  const [availableUnits, setAvailableUnits] = useState<OnboardingUnit[]>([]);
   const [selectedUnits, setSelectedUnits] = useState<Set<string>>(new Set());
   const [autoGenerate, setAutoGenerate] = useState(true);
   const [autoPublishMinStars, setAutoPublishMinStars] = useState(4);
   const [approvalMaxStars, setApprovalMaxStars] = useState(3);
+  const [rulesConfigured, setRulesConfigured] = useState(false);
   const [tone, setTone] = useState("profissional");
   const [formality, setFormality] = useState([3]);
   const [emojiLevel, setEmojiLevel] = useState([1]);
   const [signature, setSignature] = useState("-- Equipe {CLINICA}");
   const [ctaLink, setCtaLink] = useState("");
+  const [brandVoiceConfigured, setBrandVoiceConfigured] = useState(false);
   const [syncing, setSyncing] = useState(false);
   const [syncDone, setSyncDone] = useState(false);
   const [syncProgress, setSyncProgress] = useState(0);
+  const [savingStep, setSavingStep] = useState(false);
+  const [screenError, setScreenError] = useState<string | null>(null);
 
   useEffect(() => {
-    if (onboardingDb.isCompleted()) {
-      navigate("/", { replace: true });
-    }
+    let active = true;
+
+    const hydrate = async () => {
+      const [{ data: onboardingState }, { data: savedRules }, { data: savedBrandVoice }, { data: savedUnits }] =
+        await Promise.all([onboardingDb.getState(), automationDb.get(), brandVoiceDb.get(), unitsDb.getAll()]);
+
+      if (!active) return;
+
+      if (onboardingState?.completed) {
+        navigate("/app", { replace: true });
+        return;
+      }
+
+      if (onboardingState) {
+        setStep(Math.min(Math.max(onboardingState.current_step || 0, 0), TOTAL_STEPS - 1));
+        setGoogleConnected(Boolean(onboardingState.google_connected));
+        setSelectedUnits(new Set(onboardingState.units_selected || []));
+        setRulesConfigured(Boolean(onboardingState.rules_configured));
+        setBrandVoiceConfigured(Boolean(onboardingState.brand_voice_configured));
+        setSyncDone(Boolean(onboardingState.first_sync_done));
+        if (onboardingState.first_sync_done) {
+          setSyncProgress(100);
+        }
+      }
+
+      if (savedRules) {
+        setAutoGenerate(savedRules.auto_generate ?? true);
+        setAutoPublishMinStars(savedRules.min_stars_auto_publish ?? 4);
+        setApprovalMaxStars(savedRules.require_approval_max_stars ?? 3);
+      }
+
+      if (savedBrandVoice) {
+        setTone(savedBrandVoice.tone ?? "profissional");
+        setFormality([savedBrandVoice.formality ?? 3]);
+        setEmojiLevel([savedBrandVoice.emoji_level ?? 1]);
+        setSignature(savedBrandVoice.signature ?? "-- Equipe {CLINICA}");
+        setCtaLink(savedBrandVoice.cta ?? "");
+      }
+
+      if (Array.isArray(savedUnits) && savedUnits.length > 0) {
+        setAvailableUnits(
+          savedUnits.map((unit: any) => ({
+            id: unit.google_place_id || unit.id,
+            name: unit.name,
+            address: unit.address || "",
+            reviews: unit.review_count ?? unit.reviewCount ?? 0,
+          }))
+        );
+      }
+    };
+
+    hydrate();
+
+    return () => {
+      active = false;
+    };
   }, [navigate]);
 
-  const handleConnectGoogle = () => {
+  const selectedUnitRecords = useMemo(
+    () => availableUnits.filter((unit) => selectedUnits.has(unit.id)),
+    [availableUnits, selectedUnits]
+  );
+
+  useEffect(() => {
+    if (!googleConnected || availableUnits.length > 0 || connecting) {
+      return;
+    }
+
+    void handleConnectGoogle();
+  }, [availableUnits.length, connecting, googleConnected]);
+
+  const persistOnboardingState = async (overrides: Record<string, unknown> = {}) => {
+    const result = await onboardingDb.updateState({
+      current_step: typeof overrides.current_step === "number" ? (overrides.current_step as number) : step,
+      google_connected:
+        typeof overrides.google_connected === "boolean"
+          ? (overrides.google_connected as boolean)
+          : googleConnected,
+      units_selected:
+        Array.isArray(overrides.units_selected)
+          ? (overrides.units_selected as string[])
+          : Array.from(selectedUnits),
+      rules_configured:
+        typeof overrides.rules_configured === "boolean"
+          ? (overrides.rules_configured as boolean)
+          : rulesConfigured,
+      brand_voice_configured:
+        typeof overrides.brand_voice_configured === "boolean"
+          ? (overrides.brand_voice_configured as boolean)
+          : brandVoiceConfigured,
+      first_sync_done:
+        typeof overrides.first_sync_done === "boolean"
+          ? (overrides.first_sync_done as boolean)
+          : syncDone,
+      completed:
+        typeof overrides.completed === "boolean"
+          ? (overrides.completed as boolean)
+          : false,
+    });
+
+    if (result.error) {
+      throw new Error(result.error);
+    }
+  };
+
+  const persistAutomationRules = async () => {
+    const result = await automationDb.update({
+      enabled: true,
+      auto_generate: autoGenerate,
+      auto_publish: true,
+      min_stars_auto_publish: autoPublishMinStars,
+      require_approval_max_stars: approvalMaxStars,
+      schedule_start: "08:00",
+      schedule_end: "20:00",
+      daily_limit: 20,
+      blocked_words: [],
+    });
+
+    if (result.error) {
+      throw new Error(result.error);
+    }
+
+    setRulesConfigured(true);
+  };
+
+  const persistBrandVoice = async () => {
+    const result = await brandVoiceDb.update({
+      tone,
+      formality: formality[0] || 3,
+      emoji_level: emojiLevel[0] || 1,
+      signature,
+      cta: ctaLink,
+      do_not_say: [],
+    });
+
+    if (result.error) {
+      throw new Error(result.error);
+    }
+
+    setBrandVoiceConfigured(true);
+  };
+
+  const persistSelectedUnits = async () => {
+    if (selectedUnitRecords.length === 0) return;
+
+    const result = await unitsDb.upsertGoogleLocations(
+      selectedUnitRecords.map((unit) => ({
+        externalId: unit.id,
+        name: unit.name,
+        address: unit.address,
+      }))
+    );
+
+    if (result.error) {
+      throw new Error(result.error);
+    }
+  };
+
+  const handleConnectGoogle = async () => {
+    setScreenError(null);
     setConnecting(true);
-    setTimeout(() => {
-      setConnecting(false);
+    try {
+      const locations = await listGoogleBusinessLocations();
+      const normalizedLocations = locations.map((location) => ({
+        id: location.externalId,
+        name: location.title,
+        address: location.address,
+        reviews: 0,
+      }));
+
+      setAvailableUnits(normalizedLocations);
       setGoogleConnected(true);
-    }, 2000);
+      await persistOnboardingState({ google_connected: true, current_step: Math.max(step, 1) });
+    } catch (error) {
+      setScreenError(error instanceof Error ? error.message : "Nao foi possivel carregar os estabelecimentos do Google.");
+    } finally {
+      setConnecting(false);
+    }
   };
 
-  const handleToggleUnit = (id: string) => {
-    const next = new Set(selectedUnits);
-    if (next.has(id)) next.delete(id);
-    else next.add(id);
+  const handleToggleUnit = async (id: string) => {
+    const isSelectAll = id === "__select_all__";
+    const next =
+      isSelectAll && selectedUnits.size === availableUnits.length
+        ? new Set<string>()
+        : isSelectAll
+          ? new Set(availableUnits.map((unit) => unit.id))
+          : new Set(selectedUnits);
+
+    if (!isSelectAll) {
+      if (next.has(id)) next.delete(id);
+      else next.add(id);
+    }
+
     setSelectedUnits(next);
+    try {
+      await persistOnboardingState({ units_selected: Array.from(next) });
+    } catch (error) {
+      setScreenError(error instanceof Error ? error.message : "Nao foi possivel salvar a selecao das unidades.");
+    }
   };
 
-  const handleFirstSync = () => {
+  const handleFirstSync = async () => {
+    setScreenError(null);
+    setSavingStep(true);
     setSyncing(true);
     setSyncProgress(0);
-    const interval = setInterval(() => {
-      setSyncProgress((p) => {
-        if (p >= 100) {
-          clearInterval(interval);
-          setSyncing(false);
-          setSyncDone(true);
-          return 100;
-        }
-        return p + Math.random() * 15 + 5;
-      });
-    }, 400);
+
+    const interval = window.setInterval(() => {
+      setSyncProgress((p) => Math.min(p + Math.random() * 18 + 7, 92));
+    }, 300);
+
+    try {
+      await persistSelectedUnits();
+      const result = await unitsDb.sync();
+      if (result.error) {
+        throw new Error(result.error);
+      }
+
+      window.clearInterval(interval);
+      setSyncProgress(100);
+      setSyncing(false);
+      setSyncDone(true);
+      await persistOnboardingState({ first_sync_done: true, current_step: 5 });
+    } catch (error) {
+      window.clearInterval(interval);
+      setSyncing(false);
+      setSyncProgress(0);
+      setScreenError(
+        error instanceof Error ? error.message : "Nao foi possivel sincronizar os reviews agora."
+      );
+    } finally {
+      setSavingStep(false);
+    }
   };
 
   const handleComplete = async () => {
-    await onboardingDb.markComplete();
-    navigate("/", { replace: true });
+    setScreenError(null);
+    const result = await onboardingDb.markComplete({
+      google_connected: googleConnected,
+      units_selected: Array.from(selectedUnits),
+      rules_configured: rulesConfigured,
+      brand_voice_configured: brandVoiceConfigured,
+      first_sync_done: syncDone,
+    });
+    if (result.error) {
+      setScreenError(result.error);
+      return;
+    }
+    navigate("/app", { replace: true });
+  };
+
+  const goToStep = async (nextStep: number) => {
+    const targetStep = Math.min(Math.max(nextStep, 0), TOTAL_STEPS - 1);
+    if (targetStep === step) return;
+
+    setSavingStep(true);
+    setScreenError(null);
+
+    try {
+      if (targetStep > step) {
+        if (step === 2) {
+          await persistSelectedUnits();
+        }
+
+        if (step === 3) {
+          await persistAutomationRules();
+        }
+
+        if (step === 4) {
+          await persistBrandVoice();
+        }
+      }
+
+      const rulesReady = rulesConfigured || (step === 3 && targetStep > step);
+      const brandReady = brandVoiceConfigured || (step === 4 && targetStep > step);
+      const syncReady = syncDone || (step === 5 && targetStep > step);
+
+      await persistOnboardingState({
+        current_step: targetStep,
+        rules_configured: rulesReady,
+        brand_voice_configured: brandReady,
+        first_sync_done: syncReady,
+      });
+
+      if (step === 3 && targetStep > step) setRulesConfigured(true);
+      if (step === 4 && targetStep > step) setBrandVoiceConfigured(true);
+
+      setStep(targetStep);
+    } catch (error) {
+      setScreenError(
+        error instanceof Error ? error.message : "Nao foi possivel salvar suas preferencias agora."
+      );
+    } finally {
+      setSavingStep(false);
+    }
   };
 
   const canProceed = () => {
@@ -104,6 +366,8 @@ export function OnboardingPage() {
   };
 
   const progressPercent = Math.round(((step + 1) / TOTAL_STEPS) * 100);
+  const completionSummaryStatus =
+    googleConnected && rulesConfigured && brandVoiceConfigured && syncDone ? "Pronto" : "Pendente";
 
   const renderStep = () => {
     switch (step) {
@@ -141,7 +405,7 @@ export function OnboardingPage() {
               ))}
             </div>
 
-            <Button size="lg" className="gap-2 px-8" onClick={() => setStep(1)}>
+            <Button size="lg" className="gap-2 px-8" onClick={() => void goToStep(1)}>
               Conectar Google <ArrowRight className="w-4 h-4" />
             </Button>
             <p className="text-muted-foreground mt-4" style={{ fontSize: "0.75rem" }}>
@@ -204,7 +468,9 @@ export function OnboardingPage() {
                   </div>
                   <p style={{ fontWeight: 600 }} className="text-green-800 mb-1">Google conectado com sucesso!</p>
                   <p className="text-green-700" style={{ fontSize: "0.8125rem" }}>
-                    Encontramos 5 unidades vinculadas a sua conta.
+                    {availableUnits.length > 0
+                      ? `Encontramos ${availableUnits.length} estabelecimento(s) vinculado(s) a sua conta.`
+                      : "Google conectado. Nenhum estabelecimento foi retornado pela API."}
                   </p>
                 </CardContent>
               </Card>
@@ -227,38 +493,58 @@ export function OnboardingPage() {
               Escolha quais unidades/locais deseja monitorar.
             </p>
             <p className="text-muted-foreground mb-6" style={{ fontSize: "0.75rem" }}>
-              Plano Free: 1 unidade. <button className="text-primary underline" onClick={() => navigate("/billing")}>Fazer upgrade</button> para mais.
+              Plano Free: 1 unidade. <button className="text-primary underline" onClick={() => navigate("/app/billing")}>Fazer upgrade</button> para mais.
             </p>
 
             <div className="space-y-2 mb-4">
-              {availableUnits.map((unit) => {
-                const selected = selectedUnits.has(unit.id);
-                return (
-                  <Card
-                    key={unit.id}
-                    className={`cursor-pointer transition-all ${selected ? "ring-2 ring-primary bg-primary/5" : "hover:bg-accent/30"}`}
-                    onClick={() => handleToggleUnit(unit.id)}
-                  >
-                    <CardContent className="p-3 flex items-center gap-3">
-                      <Checkbox checked={selected} onCheckedChange={() => handleToggleUnit(unit.id)} />
-                      <MapPin className="w-4 h-4 text-muted-foreground shrink-0" />
-                      <div className="flex-1 min-w-0">
-                        <p style={{ fontSize: "0.875rem", fontWeight: 500 }}>{unit.name}</p>
-                        <p className="text-muted-foreground truncate" style={{ fontSize: "0.75rem" }}>{unit.address}</p>
-                      </div>
-                      <Badge variant="secondary" className="shrink-0 text-[11px]">{unit.reviews} reviews</Badge>
-                    </CardContent>
-                  </Card>
-                );
-              })}
+              {availableUnits.length === 0 ? (
+                <Card className="border-dashed">
+                  <CardContent className="p-6 text-center">
+                    <p style={{ fontWeight: 500 }}>Nenhum estabelecimento disponivel</p>
+                    <p className="text-muted-foreground mt-1" style={{ fontSize: "0.8125rem" }}>
+                      Volte um passo e reconecte o Google para carregar suas unidades reais.
+                    </p>
+                  </CardContent>
+                </Card>
+              ) : (
+                availableUnits.map((unit) => {
+                  const selected = selectedUnits.has(unit.id);
+                  return (
+                    <Card
+                      key={unit.id}
+                      className={`cursor-pointer transition-all ${selected ? "ring-2 ring-primary bg-primary/5" : "hover:bg-accent/30"}`}
+                      onClick={() => void handleToggleUnit(unit.id)}
+                    >
+                      <CardContent className="p-3 flex items-center gap-3">
+                        <Checkbox checked={selected} onCheckedChange={() => void handleToggleUnit(unit.id)} />
+                        <MapPin className="w-4 h-4 text-muted-foreground shrink-0" />
+                        <div className="flex-1 min-w-0">
+                          <p style={{ fontSize: "0.875rem", fontWeight: 500 }}>{unit.name}</p>
+                          <p className="text-muted-foreground truncate" style={{ fontSize: "0.75rem" }}>
+                            {unit.address || "Endereco nao informado pelo Google"}
+                          </p>
+                        </div>
+                        <Badge variant="secondary" className="shrink-0 text-[11px]">
+                          {unit.reviews > 0 ? `${unit.reviews} reviews` : "Google"}
+                        </Badge>
+                      </CardContent>
+                    </Card>
+                  );
+                })
+              )}
             </div>
 
             <div className="flex items-center justify-between">
               <span className="text-muted-foreground" style={{ fontSize: "0.8125rem" }}>
                 {selectedUnits.size} unidade(s) selecionada(s)
               </span>
-              <Button variant="ghost" size="sm" onClick={() => setSelectedUnits(new Set(availableUnits.map((u) => u.id)))}>
-                Selecionar todas
+              <Button
+                variant="ghost"
+                size="sm"
+                disabled={availableUnits.length === 0}
+                onClick={() => void handleToggleUnit("__select_all__")}
+              >
+                {selectedUnits.size === availableUnits.length ? "Limpar selecao" : "Selecionar todas"}
               </Button>
             </div>
           </motion.div>
@@ -477,7 +763,7 @@ export function OnboardingPage() {
                       <p className="text-muted-foreground mb-4" style={{ fontSize: "0.8125rem" }}>
                         {selectedUnits.size} unidade(s) selecionada(s)
                       </p>
-                      <Button className="gap-2" onClick={handleFirstSync}>
+                      <Button className="gap-2" onClick={() => void handleFirstSync()} disabled={syncing || savingStep}>
                         <RefreshCw className="w-4 h-4" /> Iniciar sincronizacao
                       </Button>
                     </CardContent>
@@ -514,14 +800,14 @@ export function OnboardingPage() {
                   </Card>
                   <Card>
                     <CardContent className="p-3 text-center">
-                      <p style={{ fontSize: "1.5rem", fontWeight: 700 }}>307</p>
-                      <p className="text-muted-foreground" style={{ fontSize: "0.6875rem" }}>Reviews</p>
+                      <p style={{ fontSize: "1.5rem", fontWeight: 700 }}>{availableUnits.length}</p>
+                      <p className="text-muted-foreground" style={{ fontSize: "0.6875rem" }}>Locais</p>
                     </CardContent>
                   </Card>
                   <Card>
                     <CardContent className="p-3 text-center">
-                      <p style={{ fontSize: "1.5rem", fontWeight: 700 }}>12</p>
-                      <p className="text-muted-foreground" style={{ fontSize: "0.6875rem" }}>Nao respondidos</p>
+                      <p style={{ fontSize: "1.125rem", fontWeight: 700 }}>{completionSummaryStatus}</p>
+                      <p className="text-muted-foreground" style={{ fontSize: "0.6875rem" }}>Setup</p>
                     </CardContent>
                   </Card>
                 </div>
@@ -575,6 +861,13 @@ export function OnboardingPage() {
       {/* Content */}
       <div className="flex-1 flex items-center justify-center p-6">
         <div className="w-full max-w-2xl">
+          {screenError && (
+            <div className="mb-4 rounded-lg border border-destructive/20 bg-destructive/5 px-4 py-3">
+              <p className="text-destructive" style={{ fontSize: "0.8125rem" }}>
+                {screenError}
+              </p>
+            </div>
+          )}
           {renderStep()}
         </div>
       </div>
@@ -583,12 +876,12 @@ export function OnboardingPage() {
       {step > 0 && (
         <footer className="border-t border-border p-4">
           <div className="max-w-2xl mx-auto flex justify-between">
-            <Button variant="ghost" onClick={() => setStep((s) => s - 1)} className="gap-1.5">
+            <Button variant="ghost" onClick={() => void goToStep(step - 1)} disabled={savingStep} className="gap-1.5">
               <ArrowLeft className="w-4 h-4" /> Voltar
             </Button>
             {step < TOTAL_STEPS - 1 && (
-              <Button onClick={() => setStep((s) => s + 1)} disabled={!canProceed()} className="gap-1.5">
-                Continuar <ArrowRight className="w-4 h-4" />
+              <Button onClick={() => void goToStep(step + 1)} disabled={!canProceed() || savingStep} className="gap-1.5">
+                {savingStep ? "Salvando..." : "Continuar"} <ArrowRight className="w-4 h-4" />
               </Button>
             )}
           </div>

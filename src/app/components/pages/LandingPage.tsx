@@ -9,6 +9,7 @@ import { Button } from "../ui/button";
 import { Badge } from "../ui/badge";
 import { Card, CardContent } from "../ui/card";
 import { useTheme } from "../../lib/theme-context";
+import { useAuth } from "../../lib/auth-context";
 import { motion } from "motion/react";
 import { ImageWithFallback } from "../figma/ImageWithFallback";
 
@@ -196,9 +197,12 @@ const logos = ["Clinica Saude Plena", "Studio Belle", "Restaurante Sabor", "Acad
 export function LandingPage() {
   const navigate = useNavigate();
   const { theme, setTheme, resolvedTheme } = useTheme();
+  const { user } = useAuth();
   const [mobileMenuOpen, setMobileMenuOpen] = useState(false);
   const [openFaq, setOpenFaq] = useState<number | null>(null);
   const [scrolled, setScrolled] = useState(false);
+  const primaryCtaPath = user ? "/app" : "/signup";
+  const secondaryCtaPath = user ? "/app" : "/login";
 
   useEffect(() => {
     const handleScroll = () => setScrolled(window.scrollY > 20);
@@ -258,10 +262,10 @@ export function LandingPage() {
               >
                 {theme === "dark" ? <Moon className="w-4 h-4" /> : theme === "system" ? <Monitor className="w-4 h-4" /> : <Sun className="w-4 h-4" />}
               </button>
-              <Button variant="ghost" onClick={() => navigate("/login")}>
+              <Button variant="ghost" onClick={() => navigate(secondaryCtaPath)}>
                 <span style={{ fontSize: "0.875rem" }}>Login</span>
               </Button>
-              <Button onClick={() => navigate("/onboarding")} className="gap-1.5">
+              <Button onClick={() => navigate(primaryCtaPath)} className="gap-1.5">
                 <span style={{ fontSize: "0.875rem" }}>Comecar gratis</span>
                 <ArrowRight className="w-3.5 h-3.5" />
               </Button>
@@ -292,8 +296,8 @@ export function LandingPage() {
               </button>
             ))}
             <div className="flex gap-2 pt-3 border-t border-border mt-3">
-              <Button variant="outline" className="flex-1" onClick={() => navigate("/login")}>Login</Button>
-              <Button className="flex-1" onClick={() => navigate("/onboarding")}>Comecar gratis</Button>
+              <Button variant="outline" className="flex-1" onClick={() => navigate(secondaryCtaPath)}>Login</Button>
+              <Button className="flex-1" onClick={() => navigate(primaryCtaPath)}>{user ? "Entrar no app" : "Comecar gratis"}</Button>
             </div>
           </motion.div>
         )}
@@ -358,7 +362,7 @@ export function LandingPage() {
               transition={{ duration: 0.5, delay: 0.3 }}
               className="flex flex-col sm:flex-row gap-3 justify-center mb-6"
             >
-              <Button size="lg" onClick={() => navigate("/onboarding")} className="gap-2 px-8 h-12">
+              <Button size="lg" onClick={() => navigate(primaryCtaPath)} className="gap-2 px-8 h-12">
                 <span style={{ fontSize: "1rem" }}>Comecar gratis</span>
                 <ArrowRight className="w-4 h-4" />
               </Button>
@@ -698,7 +702,7 @@ export function LandingPage() {
                       className={`w-full ${plan.popular ? "bg-blue-600 hover:bg-blue-700 text-white" : ""}`}
                       variant={plan.popular ? "default" : "outline"}
                       size="lg"
-                      onClick={() => navigate("/onboarding")}
+                      onClick={() => navigate(primaryCtaPath)}
                     >
                       {plan.cta}
                     </Button>
@@ -825,7 +829,7 @@ export function LandingPage() {
               Junte-se a mais de 4.800 negocios que ja usam o ReplyPilot para responder reviews de forma inteligente e profissional.
             </p>
             <div className="flex flex-col sm:flex-row gap-3 justify-center">
-              <Button size="lg" onClick={() => navigate("/onboarding")} className="gap-2 px-10 h-14">
+              <Button size="lg" onClick={() => navigate(primaryCtaPath)} className="gap-2 px-10 h-14">
                 <span style={{ fontSize: "1.0625rem" }}>Comecar gratis agora</span>
                 <ArrowRight className="w-5 h-5" />
               </Button>

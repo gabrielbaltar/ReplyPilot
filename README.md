@@ -11,6 +11,8 @@ Run `npm run dev` to start the development server.
 
 Ambientes e variáveis: veja `docs/environments.md` e `.env*.example`.
 
+Supabase: arquivos locais em `supabase/` (migrations, seeds e functions). Use `supabase/migrations/20260302_init.sql` no SQL Editor.
+
 ## Environment (optional)
 If quiser conectar Supabase, preencha `.env` a partir de `.env.example` (`VITE_SUPABASE_URL`, `VITE_SUPABASE_ANON_KEY`). Sem esses valores o app roda com dados mockados.
   

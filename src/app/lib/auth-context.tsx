@@ -1,6 +1,7 @@
 import { createContext, useContext, useState, useEffect, useCallback, type ReactNode } from "react";
 import { auth } from "./database";
 import { isSupabaseConfigured, supabase } from "./supabase";
+import { env } from "./env";
 
 export interface AuthUser {
   id: string;
@@ -34,17 +35,8 @@ export function useAuth() {
   return useContext(AuthContext);
 }
 
-// Mock user store (localStorage-based for persistence across refreshes)
+// Sessao local usada apenas para espelhar o usuario autenticado atual.
 const AUTH_KEY = "replypilot_auth_user";
-
-function getStoredUser(): AuthUser | null {
-  try {
-    const stored = localStorage.getItem(AUTH_KEY);
-    return stored ? JSON.parse(stored) : null;
-  } catch {
-    return null;
-  }
-}
 
 function storeUser(user: AuthUser | null) {
   if (user) {
@@ -54,33 +46,95 @@ function storeUser(user: AuthUser | null) {
   }
 }
 
+function normalizeRole(email?: string, metadataRole?: string): AuthUser["role"] {
+  if (email?.toLowerCase() === env.superadminEmail.toLowerCase()) return "superadmin";
+  if (metadataRole === "superadmin" || metadataRole === "admin") return metadataRole;
+  return "user";
+}
+
+function toAuthUser(input: {
+  id: string;
+  email?: string | null;
+  name?: string | null;
+  role?: string | null;
+}): AuthUser {
+  const safeEmail = input.email || "";
+  return {
+    id: input.id,
+    email: safeEmail,
+    name: input.name || safeEmail || "Usuario",
+    role: normalizeRole(safeEmail, input.role || undefined),
+  };
+}
+
 export function AuthProvider({ children }: { children: ReactNode }) {
   const [user, setUser] = useState<AuthUser | null>(null);
   const [loading, setLoading] = useState(true);
 
-  // Check for existing session on mount
   useEffect(() => {
-    const stored = getStoredUser();
-    if (stored) {
-      setUser(stored);
-    }
-    setLoading(false);
+    let mounted = true;
 
-    // SUPABASE: When connected, replace with:
-    // const { data: { subscription } } = supabase.auth.onAuthStateChange((event, session) => {
-    //   if (session?.user) {
-    //     setUser({
-    //       id: session.user.id,
-    //       email: session.user.email!,
-    //       name: session.user.user_metadata?.name || session.user.email!,
-    //       role: session.user.user_metadata?.role || 'user',
-    //     });
-    //   } else {
-    //     setUser(null);
-    //   }
-    //   setLoading(false);
-    // });
-    // return () => subscription.unsubscribe();
+    const hydrate = async () => {
+      if (isSupabaseConfigured && supabase) {
+        const result = await auth.hydrateSessionUser();
+        if (!mounted) return;
+        if (result.user) {
+          const nextUser = toAuthUser({
+            id: result.user.id,
+            email: result.user.email,
+            name: result.user.user_metadata?.name || result.user.email,
+            role: result.user.user_metadata?.role,
+          });
+          setUser(nextUser);
+          storeUser(nextUser);
+        } else {
+          setUser(null);
+          storeUser(null);
+        }
+        setLoading(false);
+        return;
+      }
+
+      if (!mounted) return;
+      setUser(null);
+      storeUser(null);
+      setLoading(false);
+    };
+
+    hydrate();
+
+    if (!isSupabaseConfigured || !supabase) {
+      return () => {
+        mounted = false;
+      };
+    }
+
+    const {
+      data: { subscription },
+    } = auth.onAuthStateChange(async (_event, session) => {
+      if (!mounted) return;
+      if (session?.user) {
+        const result = await auth.hydrateSessionUser();
+        if (!mounted || !result.user) return;
+        const nextUser = toAuthUser({
+          id: result.user.id,
+          email: result.user.email,
+          name: result.user.user_metadata?.name || result.user.email,
+          role: result.user.user_metadata?.role,
+        });
+        setUser(nextUser);
+        storeUser(nextUser);
+      } else {
+        setUser(null);
+        storeUser(null);
+      }
+      setLoading(false);
+    });
+
+    return () => {
+      mounted = false;
+      subscription.unsubscribe();
+    };
   }, []);
 
   const signIn = useCallback(async (email: string, password: string) => {
@@ -89,29 +143,23 @@ export function AuthProvider({ children }: { children: ReactNode }) {
     if (error) return { error };
 
     if (isSupabaseConfigured && supabase) {
-      const { data } = await supabase.auth.getUser();
-      if (data?.user) {
-        const u: AuthUser = {
-          id: data.user.id,
-          email: data.user.email || email,
-          name: data.user.user_metadata?.name || data.user.email || email,
-          role: (data.user.user_metadata?.role as AuthUser["role"]) || "user",
-        };
-        setUser(u);
-        storeUser(u);
+      const result = await auth.hydrateSessionUser();
+      if (result.user) {
+        const nextUser = toAuthUser({
+          id: result.user.id,
+          email: result.user.email || email,
+          name: result.user.user_metadata?.name || result.user.email || email,
+          role: result.user.user_metadata?.role,
+        });
+        setUser(nextUser);
+        storeUser(nextUser);
         return { error: null };
       }
+      return { error: result.error || "Nao foi possivel validar a sessao do usuario." };
     }
-
-    const fallbackUser: AuthUser = {
-      id: "user-" + Date.now(),
-      email,
-      name: email.split("@")[0].replace(/[._]/g, " ").replace(/\b\w/g, (c) => c.toUpperCase()),
-      role: email.includes("admin") ? "superadmin" : "user",
+    return {
+      error: "Autenticacao indisponivel. Configure o Supabase antes de usar login e cadastro.",
     };
-    setUser(fallbackUser);
-    storeUser(fallbackUser);
-    return { error: null };
   }, []);
 
   const signUp = useCallback(async (email: string, password: string, name: string) => {
@@ -122,41 +170,48 @@ export function AuthProvider({ children }: { children: ReactNode }) {
     if (error) return { error };
 
     if (isSupabaseConfigured && supabase) {
-      const { data } = await supabase.auth.getUser();
-      if (data?.user) {
-        const u: AuthUser = {
-          id: data.user.id,
-          email: data.user.email || email,
-          name: data.user.user_metadata?.name || name,
-          role: (data.user.user_metadata?.role as AuthUser["role"]) || "user",
-        };
-        setUser(u);
-        storeUser(u);
+      const result = await auth.hydrateSessionUser();
+      if (result.user) {
+        const nextUser = toAuthUser({
+          id: result.user.id,
+          email: result.user.email || email,
+          name: result.user.user_metadata?.name || name,
+          role: result.user.user_metadata?.role,
+        });
+        setUser(nextUser);
+        storeUser(nextUser);
         return { error: null };
       }
-    }
 
-    const fallbackUser: AuthUser = { id: "user-" + Date.now(), email, name, role: "user" };
-    setUser(fallbackUser);
-    storeUser(fallbackUser);
-    return { error: null };
+      const autoLogin = await auth.signIn(email, password);
+      if (!autoLogin.error) {
+        const hydrated = await auth.hydrateSessionUser();
+        if (hydrated.user) {
+          const nextUser = toAuthUser({
+            id: hydrated.user.id,
+            email: hydrated.user.email || email,
+            name: hydrated.user.user_metadata?.name || name,
+            role: hydrated.user.user_metadata?.role,
+          });
+          setUser(nextUser);
+          storeUser(nextUser);
+          return { error: null };
+        }
+      }
+
+      return {
+        error:
+          "Conta criada, mas sem sessao ativa. No Supabase, desative a confirmacao obrigatoria de email para login imediato ou confirme o email antes de entrar.",
+      };
+    }
+    return {
+      error: "Cadastro indisponivel. Configure o Supabase antes de usar login e cadastro.",
+    };
   }, []);
 
   const signInWithGoogle = useCallback(async () => {
     const { error } = await auth.signInWithGoogle();
     if (error) return { error };
-
-    // Supabase OAuth redireciona, entao so setamos user no fallback
-    if (!isSupabaseConfigured || !supabase) {
-      const mockUser: AuthUser = {
-        id: "google-user-" + Date.now(),
-        email: "usuario@gmail.com",
-        name: "Dr. Paulo Mendes",
-        role: "user",
-      };
-      setUser(mockUser);
-      storeUser(mockUser);
-    }
     return { error: null };
   }, []);
 
@@ -168,13 +223,15 @@ export function AuthProvider({ children }: { children: ReactNode }) {
 
   const sendPasswordReset = useCallback(async (email: string) => {
     if (!email) return { error: "Email e obrigatorio" };
-    if (isSupabaseConfigured && supabase) {
-      const { error } = await supabase.auth.resetPasswordForEmail(email, {
-        redirectTo: window.location.origin + "/reset-password",
-      });
-      if (error) return { error: error.message };
+    if (!isSupabaseConfigured || !supabase) {
+      return {
+        error: "Recuperacao de senha indisponivel. Configure o Supabase antes de testar.",
+      };
     }
-    await new Promise((r) => setTimeout(r, 800));
+    const { error } = await supabase.auth.resetPasswordForEmail(email, {
+      redirectTo: window.location.origin + "/reset-password",
+    });
+    if (error) return { error: error.message };
     return { error: null };
   }, []);
 

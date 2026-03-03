@@ -183,7 +183,7 @@ export function DashboardPage() {
                 </div>
               ))}
             </div>
-            <Button variant="outline" className="mt-4 gap-2" onClick={() => navigate("/inbox")}>
+            <Button variant="outline" className="mt-4 gap-2" onClick={() => navigate("/app/inbox")}>
               Ir para Inbox <ArrowRight className="w-4 h-4" />
             </Button>
           </CardContent>

@@ -1,0 +1,2 @@
+-- Seed opcional para DEV. Mantido vazio por seguranca.
+-- Insira aqui dados de teste apenas quando precisar.

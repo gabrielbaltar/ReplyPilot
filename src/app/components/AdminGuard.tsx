@@ -1,6 +1,7 @@
 import { Navigate, Outlet, useLocation } from "react-router";
 import { useAuth } from "../lib/auth-context";
 import { Sparkles } from "lucide-react";
+import { env } from "../lib/env";
 
 export function AdminGuard() {
   const { user, loading } = useAuth();
@@ -22,10 +23,9 @@ export function AdminGuard() {
     return <Navigate to="/login" state={{ from: location.pathname }} replace />;
   }
 
-  if (user.role !== "superadmin") {
-    return <Navigate to="/" replace />;
+  if (user.role !== "superadmin" || user.email.toLowerCase() !== env.superadminEmail.toLowerCase()) {
+    return <Navigate to="/app" replace />;
   }
 
   return <Outlet />;
 }
-

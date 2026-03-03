@@ -11,15 +11,15 @@ import { useAuth } from "../lib/auth-context";
 import { onboardingDb } from "../lib/database";
 
 const navItems = [
-  { label: "Dashboard", icon: LayoutDashboard, path: "/" },
-  { label: "Inbox (Reviews)", icon: Inbox, path: "/inbox", badge: 4 },
-  { label: "Automacoes", icon: Zap, path: "/automations" },
-  { label: "Brand Voice", icon: Mic2, path: "/brand-voice" },
-  { label: "Canais", icon: Link2, path: "/channels" },
-  { label: "Analytics", icon: BarChart3, path: "/analytics" },
-  { label: "Cobranca", icon: CreditCard, path: "/billing" },
-  { label: "Configuracoes", icon: Settings, path: "/settings" },
-  { label: "Audit Logs", icon: ScrollText, path: "/audit-logs", beta: true },
+  { label: "Dashboard", icon: LayoutDashboard, path: "/app" },
+  { label: "Inbox (Reviews)", icon: Inbox, path: "/app/inbox", badge: 4 },
+  { label: "Automacoes", icon: Zap, path: "/app/automations" },
+  { label: "Brand Voice", icon: Mic2, path: "/app/brand-voice" },
+  { label: "Canais", icon: Link2, path: "/app/channels" },
+  { label: "Analytics", icon: BarChart3, path: "/app/analytics" },
+  { label: "Cobranca", icon: CreditCard, path: "/app/billing" },
+  { label: "Configuracoes", icon: Settings, path: "/app/settings" },
+  { label: "Audit Logs", icon: ScrollText, path: "/app/audit-logs", beta: true },
 ];
 
 export function Layout() {
@@ -27,6 +27,7 @@ export function Layout() {
   const location = useLocation();
   const { theme, setTheme, resolvedTheme } = useTheme();
   const { user, signOut } = useAuth();
+  const isSuperadmin = user?.role === "superadmin";
   const [sidebarOpen, setSidebarOpen] = useState(false);
   const [syncing, setSyncing] = useState(false);
   const [selectedOrg] = useState("Clinica Saude Plena");
@@ -34,9 +35,18 @@ export function Layout() {
 
   // Redirect to onboarding if not completed
   useEffect(() => {
-    if (!onboardingDb.isCompleted()) {
-      navigate("/onboarding", { replace: true });
-    }
+    let active = true;
+    const checkOnboarding = async () => {
+      const { data } = await onboardingDb.getState();
+      if (!active) return;
+      if (!data?.completed) {
+        navigate("/onboarding", { replace: true });
+      }
+    };
+    checkOnboarding();
+    return () => {
+      active = false;
+    };
   }, [navigate]);
 
   const handleSync = () => {
@@ -106,14 +116,16 @@ export function Layout() {
 
         <div className="p-3 border-t border-sidebar-border space-y-3">
           {/* Admin Portal Link */}
-          <button
-            onClick={() => navigate("/admin")}
-            className="w-full flex items-center gap-3 px-3 py-2 rounded-lg transition-colors text-left text-red-600 dark:text-red-400 hover:bg-red-50 dark:hover:bg-red-950/30"
-          >
-            <Shield className="w-4 h-4 shrink-0" />
-            <span className="flex-1" style={{ fontSize: "0.8125rem", fontWeight: 500 }}>Admin Portal</span>
-            <Badge variant="destructive" className="text-[8px] px-1">SU</Badge>
-          </button>
+          {isSuperadmin && (
+            <button
+              onClick={() => navigate("/admin")}
+              className="w-full flex items-center gap-3 px-3 py-2 rounded-lg transition-colors text-left text-red-600 dark:text-red-400 hover:bg-red-50 dark:hover:bg-red-950/30"
+            >
+              <Shield className="w-4 h-4 shrink-0" />
+              <span className="flex-1" style={{ fontSize: "0.8125rem", fontWeight: 500 }}>Admin Portal</span>
+              <Badge variant="destructive" className="text-[8px] px-1">SU</Badge>
+            </button>
+          )}
 
           {/* Dark Mode Toggle */}
           <div className="flex items-center justify-between px-2">
@@ -165,7 +177,7 @@ export function Layout() {
             <div className="w-full bg-gray-200 dark:bg-gray-700 rounded-full h-1.5 mt-2">
               <div className="bg-primary h-1.5 rounded-full" style={{ width: "76%" }} />
             </div>
-            <Button size="sm" className="w-full mt-2 h-7" style={{ fontSize: "0.75rem" }} onClick={() => navigate("/billing")}>
+            <Button size="sm" className="w-full mt-2 h-7" style={{ fontSize: "0.75rem" }} onClick={() => navigate("/app/billing")}>
               Fazer upgrade
             </Button>
           </div>

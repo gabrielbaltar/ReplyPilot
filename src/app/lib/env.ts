@@ -18,7 +18,9 @@ const googleLocationIds =
 const stripePublishableKey = import.meta.env.VITE_STRIPE_PUBLISHABLE_KEY as string | undefined;
 const openAiApiKey = import.meta.env.VITE_OPENAI_API_KEY as string | undefined;
 
-const orgId = (import.meta.env.VITE_ORG_ID as string | undefined) || "org-1";
+const orgId = (import.meta.env.VITE_ORG_ID as string | undefined) || "";
+const superadminEmail =
+  (import.meta.env.VITE_SUPERADMIN_EMAIL as string | undefined) || "gabriel.baltar21@hotmail.com";
 
 export const env = {
   mode,
@@ -28,6 +30,7 @@ export const env = {
   appUrl,
   apiBaseUrl,
   orgId,
+  superadminEmail,
   supabase: {
     url: supabaseUrl,
     anonKey: supabaseAnonKey,

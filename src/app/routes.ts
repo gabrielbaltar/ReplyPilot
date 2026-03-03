@@ -32,6 +32,10 @@ import { AdminSettingsPage } from "./components/admin/AdminSettingsPage";
 export const router = createBrowserRouter([
   // Public routes
   {
+    path: "/",
+    Component: LandingPage,
+  },
+  {
     path: "/site",
     Component: LandingPage,
   },
@@ -49,7 +53,13 @@ export const router = createBrowserRouter([
   },
   {
     path: "/onboarding",
-    Component: OnboardingPage,
+    Component: AuthGuard,
+    children: [
+      {
+        index: true,
+        Component: OnboardingPage,
+      },
+    ],
   },
 
   // Protected: Admin portal
@@ -74,7 +84,7 @@ export const router = createBrowserRouter([
 
   // Protected: User dashboard
   {
-    path: "/",
+    path: "/app",
     Component: AuthGuard,
     children: [
       {

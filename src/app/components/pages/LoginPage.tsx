@@ -6,6 +6,7 @@ import { Input } from "../ui/input";
 import { Card, CardContent } from "../ui/card";
 import { useAuth } from "../../lib/auth-context";
 import { useTheme } from "../../lib/theme-context";
+import { isSupabaseConfigured } from "../../lib/supabase";
 import { motion } from "motion/react";
 
 export function LoginPage() {
@@ -21,7 +22,7 @@ export function LoginPage() {
   const [googleLoading, setGoogleLoading] = useState(false);
   const [error, setError] = useState<string | null>(null);
 
-  const from = (location.state as any)?.from || "/";
+  const from = (location.state as any)?.from || "/app";
 
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();

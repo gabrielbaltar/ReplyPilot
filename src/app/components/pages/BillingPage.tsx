@@ -4,10 +4,10 @@ import { Card, CardContent, CardHeader, CardTitle, CardDescription } from "../ui
 import { Badge } from "../ui/badge";
 import { Button } from "../ui/button";
 import { Progress } from "../ui/progress";
-import { freemiumPlan } from "../../data/mock-data";
+import { planConfig, useOrgPlan } from "../../lib/plan";
 
 export function BillingPage() {
-  const [currentPlan] = useState("free");
+  const { plan: currentPlan, limits } = useOrgPlan();
   const [billingPeriod, setBillingPeriod] = useState<"monthly" | "annual">("monthly");
 
   const planIcons = { free: Sparkles, pro: Zap, business: Crown };
@@ -31,15 +31,20 @@ export function BillingPage() {
           <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4">
             <div>
               <div className="flex items-center gap-2 mb-1">
-                <Badge className="bg-gray-800">Plano atual: Free</Badge>
+                <Badge className="bg-gray-800">Plano atual: {currentPlan.toUpperCase()}</Badge>
               </div>
-              <p style={{ fontSize: "0.875rem" }} className="text-muted-foreground">Voce esta no plano gratuito. Faca upgrade para desbloquear mais recursos.</p>
+              <p style={{ fontSize: "0.875rem" }} className="text-muted-foreground">
+                Limites: {limits.maxUnits === Number.POSITIVE_INFINITY ? "unidades ilimitadas" : `${limits.maxUnits} unidade(s)`} •
+                {limits.maxResponsesPerMonth === Number.POSITIVE_INFINITY ? " respostas IA ilimitadas" : ` ${limits.maxResponsesPerMonth} respostas IA/mes`}
+              </p>
               <div className="mt-3">
                 <div className="flex items-center justify-between mb-1">
                   <span style={{ fontSize: "0.75rem" }} className="text-muted-foreground">Respostas IA este mes</span>
-                  <span style={{ fontSize: "0.75rem", fontWeight: 500 }}>38/50</span>
+                  <span style={{ fontSize: "0.75rem", fontWeight: 500 }}>
+                    {limits.maxResponsesPerMonth === Number.POSITIVE_INFINITY ? "Ilimitado" : `0/${limits.maxResponsesPerMonth}`}
+                  </span>
                 </div>
-                <Progress value={76} className="h-2" />
+                <Progress value={limits.maxResponsesPerMonth === Number.POSITIVE_INFINITY ? 0 : 0} className="h-2" />
               </div>
             </div>
             <div className="text-right">
@@ -71,7 +76,7 @@ export function BillingPage() {
       {/* Plans */}
       <div className="grid md:grid-cols-3 gap-4">
         {(["free", "pro", "business"] as const).map((planKey) => {
-          const plan = freemiumPlan[planKey];
+          const plan = planConfig[planKey];
           const Icon = planIcons[planKey];
           const isCurrent = currentPlan === planKey;
           const price = planKey === "free" ? 0 : billingPeriod === "annual" ? Math.round((plan as any).price * 0.8) : (plan as any).price;
